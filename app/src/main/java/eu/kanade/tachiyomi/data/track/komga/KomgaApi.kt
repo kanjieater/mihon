@@ -7,6 +7,8 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.source.model.SChapter
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import logcat.LogPriority
 import okhttp3.Headers
@@ -36,33 +38,44 @@ class KomgaApi(
     suspend fun getTrackSearch(url: String): TrackSearch =
         withIOContext {
             try {
-                val track = with(json) {
-                    if (url.contains(READLIST_API)) {
-                        client.newCall(GET(url, headers))
-                            .awaitSuccess()
-                            .parseAs<ReadListDto>()
-                            .toTrack()
-                    } else {
-                        client.newCall(GET(url, headers))
-                            .awaitSuccess()
-                            .parseAs<SeriesDto>()
-                            .toTrack()
-                    }
-                }
-
-                val progress = client
-                    .newCall(
-                        GET("${url.replace("/api/v1/series/", "/api/v2/series/")}/read-progress/tachiyomi", headers),
-                    )
-                    .awaitSuccess().let {
+                val (track, progress) = coroutineScope {
+                    val trackDeferred = async {
                         with(json) {
-                            if (url.contains("/api/v1/series/")) {
-                                it.parseAs<ReadProgressV2Dto>()
+                            if (url.contains(READLIST_API)) {
+                                client.newCall(GET(url, headers))
+                                    .awaitSuccess()
+                                    .parseAs<ReadListDto>()
+                                    .toTrack()
                             } else {
-                                it.parseAs<ReadProgressDto>().toV2()
+                                client.newCall(GET(url, headers))
+                                    .awaitSuccess()
+                                    .parseAs<SeriesDto>()
+                                    .toTrack()
                             }
                         }
                     }
+
+                    val progressDeferred = async {
+                        client
+                            .newCall(
+                                GET(
+                                    "${url.replace("/api/v1/series/", "/api/v2/series/")}/read-progress/tachiyomi",
+                                    headers,
+                                ),
+                            )
+                            .awaitSuccess().let {
+                                with(json) {
+                                    if (url.contains("/api/v1/series/")) {
+                                        it.parseAs<ReadProgressV2Dto>()
+                                    } else {
+                                        it.parseAs<ReadProgressDto>().toV2()
+                                    }
+                                }
+                            }
+                    }
+
+                    trackDeferred.await() to progressDeferred.await()
+                }
 
                 track.apply {
                     cover_url = "$url/thumbnail"

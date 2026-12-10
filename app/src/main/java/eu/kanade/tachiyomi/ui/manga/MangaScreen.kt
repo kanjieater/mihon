@@ -104,19 +104,6 @@ class MangaScreen(
 
         val successState = state as MangaViewModel.State.Success
         val isHttpSource = remember { successState.source is HttpSource }
-        var isOpeningReader by remember { mutableStateOf(false) }
-        val openReader: (suspend () -> Unit) -> Unit = { open ->
-            if (!isOpeningReader) {
-                isOpeningReader = true
-                scope.launch {
-                    try {
-                        if (viewModel.prepareToRead()) open()
-                    } finally {
-                        isOpeningReader = false
-                    }
-                }
-            }
-        }
 
         LaunchedEffect(successState.manga, viewModel.source) {
             if (isHttpSource) {
@@ -138,7 +125,7 @@ class MangaScreen(
             chapterSwipeStartAction = viewModel.chapterSwipeStartAction,
             chapterSwipeEndAction = viewModel.chapterSwipeEndAction,
             navigateUp = navigator::pop,
-            onChapterClicked = { chapter -> openReader { openChapter(context, chapter) } },
+            onChapterClicked = { openChapter(context, it) },
             onDownloadChapter = viewModel::runChapterDownloadActions.takeIf { !successState.source.isLocalOrStub() },
             onAddToLibraryClicked = {
                 viewModel.toggleFavorite()
@@ -168,9 +155,7 @@ class MangaScreen(
             onTagSearch = { scope.launch { performGenreSearch(navigator, it, viewModel.source!!) } },
             onFilterButtonClicked = viewModel::showSettingsDialog,
             onRefresh = viewModel::fetchAllFromSource,
-            onContinueReading = {
-                openReader { continueReading(context, viewModel.getNextUnreadChapter()) }
-            },
+            onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter()) },
             onSearch = { query, global -> scope.launch { performSearch(navigator, query, global) } },
             onCoverClicked = viewModel::showCoverDialog,
             onShareClicked = { shareManga(context, viewModel.manga, viewModel.source) }.takeIf { isHttpSource },

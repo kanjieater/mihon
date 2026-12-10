@@ -11,12 +11,16 @@ import eu.kanade.tachiyomi.data.track.TrackerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.UpsertTrack
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
@@ -36,8 +40,10 @@ class RefreshTracks(
         val nextRefreshIn: Duration,
     )
 
-    private val automaticRefreshMutex = Mutex()
-    private val lastAutomaticRefresh = mutableMapOf<Long, TimeMark>()
+    private val mangaMutexes = ConcurrentHashMap<Long, Mutex>()
+    private val lastAutomaticRefresh = ConcurrentHashMap<Long, TimeMark>()
+
+    private fun mutexFor(mangaId: Long): Mutex = mangaMutexes.computeIfAbsent(mangaId) { Mutex() }
 
     /**
      * Fetches updated tracking data from all logged in trackers.
@@ -45,7 +51,7 @@ class RefreshTracks(
      * @return Failed updates.
      */
     suspend fun await(mangaId: Long): List<Pair<Tracker?, Throwable>> {
-        return automaticRefreshMutex.withLock {
+        return mutexFor(mangaId).withLock {
             val failures = await(mangaId) { true }
             if (failures.isEmpty()) {
                 lastAutomaticRefresh[mangaId] = TimeSource.Monotonic.markNow()
@@ -56,13 +62,31 @@ class RefreshTracks(
         }
     }
 
+    suspend fun awaitAll(
+        mangaIds: List<Long>,
+        maxConcurrency: Int = DEFAULT_PREFETCH_CONCURRENCY,
+    ) {
+        if (mangaIds.isEmpty()) return
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        withIOContext {
+            supervisorScope {
+                mangaIds.distinct().forEach { mangaId ->
+                    launch {
+                        semaphore.withPermit {
+                            await(mangaId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun awaitPageTrackersIfStale(
         mangaId: Long,
         maxAge: Duration = 1.minutes,
     ): PageTrackerRefreshResult {
-        // Keep the lock until the pull finishes: readers must not treat an in-flight
-        // or cancelled refresh as fresh and overwrite remote progress.
-        return automaticRefreshMutex.withLock {
+        // Per-series lock: coalesce concurrent pulls for the same series without blocking others.
+        return mutexFor(mangaId).withLock {
             val elapsed = lastAutomaticRefresh[mangaId]?.elapsedNow()
             if (elapsed != null && elapsed < maxAge) {
                 return@withLock PageTrackerRefreshResult(emptyList(), maxAge - elapsed)
@@ -72,6 +96,28 @@ class RefreshTracks(
                 lastAutomaticRefresh[mangaId] = TimeSource.Monotonic.markNow()
             }
             PageTrackerRefreshResult(failures, maxAge)
+        }
+    }
+
+    suspend fun prefetchPageTrackers(
+        mangaIds: List<Long>,
+        maxConcurrency: Int = DEFAULT_PREFETCH_CONCURRENCY,
+        maxAge: Duration = 1.minutes,
+    ) {
+        if (mangaIds.isEmpty()) return
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        withIOContext {
+            supervisorScope {
+                mangaIds.distinct().forEach { mangaId ->
+                    val elapsed = lastAutomaticRefresh[mangaId]?.elapsedNow()
+                    if (elapsed != null && elapsed < maxAge) return@forEach
+                    launch {
+                        semaphore.withPermit {
+                            awaitPageTrackersIfStale(mangaId, maxAge)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -103,5 +149,9 @@ class RefreshTracks(
                     .filterNotNull()
             }
         }
+    }
+
+    companion object {
+        private const val DEFAULT_PREFETCH_CONCURRENCY = 4
     }
 }

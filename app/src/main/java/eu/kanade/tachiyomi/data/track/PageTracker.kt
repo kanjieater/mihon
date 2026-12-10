@@ -25,7 +25,10 @@ interface PageTracker {
     suspend fun batchUpdateRemoteProgress(chapters: List<Chapter>)
 
     suspend fun getChapterProgress(chapter: Chapter): ChapterReadProgress
-    suspend fun batchGetChapterProgress(chapters: List<Chapter>): Map<Chapter, ChapterReadProgress> {
+    suspend fun batchGetChapterProgress(
+        chapters: List<Chapter>,
+        remoteUrl: String? = null,
+    ): Map<Chapter, ChapterReadProgress> {
         return chapters.associateWith { getChapterProgress(it) }
     }
 }

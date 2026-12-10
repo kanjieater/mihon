@@ -620,12 +620,9 @@ class MangaViewModel(
     /**
      * Returns the next unread chapter or null if everything is read.
      */
-    suspend fun getNextUnreadChapter(): Chapter? = withIOContext {
-        // Resolve Resume from committed progress, not a potentially lagging UI flow.
-        val manga = getMangaAndChapters.awaitManga(mangaId)
-        getMangaAndChapters.awaitChapters(mangaId, applyScanlatorFilter = true)
-            .toChapterListItems(manga)
-            .getNextUnread(manga)
+    fun getNextUnreadChapter(): Chapter? {
+        val successState = successState ?: return null
+        return successState.chapters.getNextUnread(successState.manga)
     }
 
     private fun getUnreadChapters(): List<Chapter> {
@@ -804,18 +801,6 @@ class MangaViewModel(
                 }
             }
         return result.nextRefreshIn
-    }
-
-    suspend fun prepareToRead(): Boolean {
-        val result = refreshTracks.awaitPageTrackersIfStale(mangaId)
-        if (result.failures.isNotEmpty()) {
-            result.failures.forEach { (tracker, error) ->
-                logcat(LogPriority.ERROR, error) { "Failed to refresh page tracker before reading mangaId=$mangaId" }
-                context.toast(context.stringResource(MR.strings.track_error, tracker?.name ?: "", error.message ?: ""))
-            }
-            return false
-        }
-        return true
     }
 
     /**

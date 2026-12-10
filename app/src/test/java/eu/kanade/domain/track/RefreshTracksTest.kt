@@ -37,7 +37,7 @@ class RefreshTracksTest {
     }
 
     @Test
-    fun `reader refresh waits for an in-flight pull`() = runBlocking {
+    fun `same-series refresh waits for an in-flight pull`() = runBlocking {
         withTimeout(5000) {
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -48,14 +48,53 @@ class RefreshTracksTest {
             }
             val automatic = async { refreshTracks.awaitPageTrackersIfStale(1L) }
             started.await()
-            val reader = async(start = CoroutineStart.UNDISPATCHED) {
+            val duplicate = async(start = CoroutineStart.UNDISPATCHED) {
                 refreshTracks.awaitPageTrackersIfStale(1L)
             }
-            assertFalse(reader.isCompleted)
+            assertFalse(duplicate.isCompleted)
             release.complete(Unit)
             automatic.await()
-            reader.await()
+            duplicate.await()
             coVerify(exactly = 1) { getTracks.await(1L) }
+        }
+    }
+
+    @Test
+    fun `different series refresh without blocking each other`() = runBlocking {
+        withTimeout(5000) {
+            val startedFirst = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            coEvery { getTracks.await(1L) } coAnswers {
+                startedFirst.complete(Unit)
+                releaseFirst.await()
+                emptyList()
+            }
+            coEvery { getTracks.await(2L) } returns emptyList()
+
+            val first = async { refreshTracks.awaitPageTrackersIfStale(1L) }
+            startedFirst.await()
+
+            // Must complete while manga 1 is still in flight.
+            refreshTracks.awaitPageTrackersIfStale(2L)
+
+            releaseFirst.complete(Unit)
+            first.await()
+            coVerify(exactly = 1) { getTracks.await(1L) }
+            coVerify(exactly = 1) { getTracks.await(2L) }
+        }
+    }
+
+    @Test
+    fun `prefetch skips fresh series and deduplicates ids`() = runBlocking {
+        withTimeout(5000) {
+            coEvery { getTracks.await(any()) } returns emptyList()
+            refreshTracks.awaitPageTrackersIfStale(1L)
+
+            refreshTracks.prefetchPageTrackers(listOf(1L, 2L, 2L, 3L), maxConcurrency = 2)
+
+            coVerify(exactly = 1) { getTracks.await(1L) }
+            coVerify(exactly = 1) { getTracks.await(2L) }
+            coVerify(exactly = 1) { getTracks.await(3L) }
         }
     }
 

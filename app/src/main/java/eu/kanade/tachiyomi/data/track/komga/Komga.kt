@@ -126,14 +126,16 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker, PageTracker {
 
     override suspend fun batchGetChapterProgress(
         chapters: List<Chapter>,
+        remoteUrl: String?,
     ): Map<Chapter, PageTracker.ChapterReadProgress> {
         if (chapters.isEmpty()) return mapOf()
-        val seriesId = api.getBookInfo(chapters[0]).seriesId
+        val seriesId = remoteUrl?.toSeriesId() ?: api.getBookInfo(chapters[0]).seriesId
         val urlBase = chapters[0].url.split("/books")[0]
         val books = api.getAllBooksOfSeries(urlBase, seriesId)
+        val booksById = books.associateBy { it.id }
         return chapters.associateWith { chapter ->
-            val book = books.find { chapter.url.toBookId() == it.id }
-            return@associateWith PageTracker.ChapterReadProgress(
+            val book = chapter.url.toBookId()?.let { booksById[it] }
+            PageTracker.ChapterReadProgress(
                 book?.readProgress?.completed ?: false,
                 book?.readProgress?.page ?: 0,
             )
@@ -141,7 +143,11 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker, PageTracker {
     }
 
     private fun String.toBookId(): String? {
-        return Regex("/api/v1/books/(\\S+)").find(this)?.destructured?.let { (id) -> id }
+        return Regex("/api/v1/books/([^/?#\\s]+)").find(this)?.destructured?.let { (id) -> id }
+    }
+
+    private fun String.toSeriesId(): String? {
+        return Regex("/api/v1/series/([^/?#\\s]+)").find(this)?.destructured?.let { (id) -> id }
     }
 
     override suspend fun updateUserConfig() = Unit

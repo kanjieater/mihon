@@ -1,17 +1,14 @@
 package eu.kanade.domain.track.interactor
 
-import android.app.Application
 import com.google.common.annotations.VisibleForTesting
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.chapter.model.toDbChapter
 import eu.kanade.domain.track.model.toDbTrack
 import eu.kanade.domain.track.service.TrackPreferences
-import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.PageTracker
 import eu.kanade.tachiyomi.data.track.Tracker
-import eu.kanade.tachiyomi.util.system.toast
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -19,8 +16,6 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.track.interactor.UpsertTrack
 import tachiyomi.domain.track.model.Track
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.max
 
 @Inject
@@ -119,7 +114,7 @@ class SyncChapterProgressWithTrack(
         try {
             if (tracker is PageTracker) {
                 val remoteUpdatesMapping = sortedChapters.map { it.toDbChapter() }
-                    .let { tracker.batchGetChapterProgress(it) }
+                    .let { tracker.batchGetChapterProgress(it, remoteTrack.remoteUrl) }
                     .entries.groupBy { resolveRemoteProgress(it.key, it.value) }
                 val updatesToLocal =
                     remoteUpdatesMapping[RemoteProgressResolution.ACCEPT]?.mapNotNull { (chapter, remote) ->
@@ -145,9 +140,6 @@ class SyncChapterProgressWithTrack(
                     "Tracker $tracker updated page progress" +
                         "\nwrite-local: " + updatesToLocal +
                         "\nwrite-remote " + updatesToRemote.map { it.debugString }
-                }
-                if (BuildConfig.APPLICATION_ID == "app.mihon.debug") {
-                    Injekt.get<Application>().toast("Finished syncing PageTracker ${tracker.javaClass.simpleName}")
                 }
             } else {
                 tracker.update(updatedTrack.toDbTrack())

@@ -18,7 +18,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.util.fastAll
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -95,6 +98,20 @@ data object LibraryTab : Tab {
         val snackbarHostState = remember { SnackbarHostState() }
 
         val refreshTracks = context.appGraph.refreshTracks
+        val lifecycleOwner = LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner, state.activeCategory?.id, state.isLoading) {
+            if (state.isLoading) return@LaunchedEffect
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                val items = state.activeCategory?.let(state::getItemsForCategory) ?: state.libraryData.favorites
+                val prioritizedIds = items
+                    .sortedWith(
+                        compareByDescending<LibraryItem> { it.libraryManga.lastRead }
+                            .thenByDescending { it.libraryManga.hasStarted },
+                    )
+                    .map { it.id }
+                refreshTracks.prefetchPageTrackers(prioritizedIds)
+            }
+        }
         val onClickRefresh: (Category?) -> Boolean = { category ->
             val started = LibraryUpdateWorker.startNow(context.workManager, category)
             val mangaIds = when (category) {
@@ -102,9 +119,7 @@ data object LibraryTab : Tab {
                 else -> state.getItemsForCategory(category).map { it.id }
             }
             scope.launchIO {
-                mangaIds.forEach { mangaId ->
-                    refreshTracks.await(mangaId)
-                }
+                refreshTracks.awaitAll(mangaIds)
             }
             scope.launch {
                 val msgRes = when {
