@@ -18,6 +18,10 @@ import tachiyomi.domain.track.model.Track as DomainTrack
 class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker, PageTracker {
 
     companion object {
+        private val BOOK_ID_REGEX = Regex("/api/v1/books/([^/?#\\s]+)")
+        private val SERIES_ID_REGEX = Regex("/api/v1/series/([^/?#\\s]+)")
+        private val READLIST_ID_REGEX = Regex("/api/v1/readlists/([^/?#\\s]+)")
+
         const val UNREAD = 1L
         const val READING = 2L
         const val COMPLETED = 3L
@@ -129,9 +133,14 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker, PageTracker {
         remoteUrl: String?,
     ): Map<Chapter, PageTracker.ChapterReadProgress> {
         if (chapters.isEmpty()) return mapOf()
-        val seriesId = remoteUrl?.toSeriesId() ?: api.getBookInfo(chapters[0]).seriesId
         val urlBase = chapters[0].url.split("/books")[0]
-        val books = api.getAllBooksOfSeries(urlBase, seriesId)
+        val readlistId = remoteUrl?.toReadListId()
+        val books = if (readlistId != null) {
+            api.getAllBooksOfReadList(urlBase, readlistId)
+        } else {
+            val seriesId = remoteUrl?.toSeriesId() ?: api.getBookInfo(chapters[0]).seriesId
+            api.getAllBooksOfSeries(urlBase, seriesId)
+        }
         val booksById = books.associateBy { it.id }
         return chapters.associateWith { chapter ->
             val book = chapter.url.toBookId()?.let { booksById[it] }
@@ -143,11 +152,15 @@ class Komga(id: Long) : BaseTracker(id, "Komga"), EnhancedTracker, PageTracker {
     }
 
     private fun String.toBookId(): String? {
-        return Regex("/api/v1/books/([^/?#\\s]+)").find(this)?.destructured?.let { (id) -> id }
+        return BOOK_ID_REGEX.find(this)?.destructured?.let { (id) -> id }
     }
 
     private fun String.toSeriesId(): String? {
-        return Regex("/api/v1/series/([^/?#\\s]+)").find(this)?.destructured?.let { (id) -> id }
+        return SERIES_ID_REGEX.find(this)?.destructured?.let { (id) -> id }
+    }
+
+    private fun String.toReadListId(): String? {
+        return READLIST_ID_REGEX.find(this)?.destructured?.let { (id) -> id }
     }
 
     override suspend fun updateUserConfig() = Unit

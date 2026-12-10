@@ -9,6 +9,7 @@ import eu.kanade.tachiyomi.data.database.models.Chapter
 import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.PageTracker
 import eu.kanade.tachiyomi.data.track.Tracker
+import kotlinx.coroutines.CancellationException
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
@@ -67,9 +68,10 @@ class SyncChapterProgressWithTrack(
         internal fun resolveRemoteProgress(
             chapter: eu.kanade.tachiyomi.data.database.models.Chapter,
             remote: PageTracker.ChapterReadProgress,
+            strategy: TrackPreferences.SyncStrategy = syncStrategy,
         ): RemoteProgressResolution {
             val local = PageTracker.ChapterReadProgress(chapter.read, chapter.last_page_read)
-            return when (syncStrategy) {
+            return when (strategy) {
                 TrackPreferences.SyncStrategy.ACCEPT_ALL -> syncStrategyAcceptAll(local, remote)
                 TrackPreferences.SyncStrategy.ALLOW_REREAD -> syncStrategyAllowReread(local, remote)
                 TrackPreferences.SyncStrategy.DEFAULT -> syncStrategyDefault(local, remote)
@@ -92,11 +94,12 @@ class SyncChapterProgressWithTrack(
         mangaId: Long,
         remoteTrack: Track,
         tracker: Tracker,
+        rethrowOnError: Boolean = false,
     ) {
         if (tracker !is EnhancedTracker) {
             return
         }
-        syncStrategy = trackPreferences.syncStrategy.get()
+        val strategy = trackPreferences.syncStrategy.get()
 
         val sortedChapters = getChaptersByMangaId.await(mangaId)
             .sortedBy { it.chapterNumber }
@@ -115,7 +118,7 @@ class SyncChapterProgressWithTrack(
             if (tracker is PageTracker) {
                 val remoteUpdatesMapping = sortedChapters.map { it.toDbChapter() }
                     .let { tracker.batchGetChapterProgress(it, remoteTrack.remoteUrl) }
-                    .entries.groupBy { resolveRemoteProgress(it.key, it.value) }
+                    .entries.groupBy { resolveRemoteProgress(it.key, it.value, strategy) }
                 val updatesToLocal =
                     remoteUpdatesMapping[RemoteProgressResolution.ACCEPT]?.mapNotNull { (chapter, remote) ->
                         if (remote.page > 1 &&
@@ -147,7 +150,9 @@ class SyncChapterProgressWithTrack(
             }
             upsertTrack.await(updatedTrack)
         } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             logcat(LogPriority.WARN, e)
+            if (rethrowOnError) throw e
         }
     }
 }

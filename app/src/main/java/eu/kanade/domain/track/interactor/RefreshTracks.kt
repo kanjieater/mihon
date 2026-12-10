@@ -127,7 +127,13 @@ class RefreshTracks(
     ): List<Pair<Tracker?, Throwable>> {
         return withIOContext {
             supervisorScope {
-                return@supervisorScope getTracks.await(mangaId)
+                val tracks = try {
+                    getTracks.await(mangaId)
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    return@supervisorScope listOf(null to e)
+                }
+                return@supervisorScope tracks
                     .map { it to trackerManager.get(it.trackerId) }
                     .filter { (_, service) -> service?.isLoggedIn == true }
                     .filter { (_, service) -> serviceFilter(service!!) }
@@ -137,7 +143,12 @@ class RefreshTracks(
                                 val service = service!!
                                 val updatedTrack = service.refresh(track.toDbTrack()).toDomainTrack()!!
                                 upsertTrack.await(updatedTrack)
-                                syncChapterProgressWithTrack.await(mangaId, updatedTrack, service)
+                                syncChapterProgressWithTrack.await(
+                                    mangaId = mangaId,
+                                    remoteTrack = updatedTrack,
+                                    tracker = service,
+                                    rethrowOnError = true,
+                                )
                                 null
                             } catch (e: Throwable) {
                                 if (e is CancellationException) throw e

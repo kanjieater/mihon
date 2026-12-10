@@ -102,7 +102,9 @@ data object LibraryTab : Tab {
         LaunchedEffect(lifecycleOwner, state.activeCategory?.id, state.isLoading) {
             if (state.isLoading) return@LaunchedEffect
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                val items = state.activeCategory?.let(state::getItemsForCategory) ?: state.libraryData.favorites
+                val currentState = viewModel.state.value
+                val items = currentState.activeCategory?.let(currentState::getItemsForCategory)
+                    ?: currentState.libraryData.favorites
                 val prioritizedIds = items
                     .sortedWith(
                         compareByDescending<LibraryItem> { it.libraryManga.lastRead }

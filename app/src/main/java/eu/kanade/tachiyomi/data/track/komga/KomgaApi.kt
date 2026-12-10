@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.network.parseAs
 import eu.kanade.tachiyomi.source.model.SChapter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
@@ -89,6 +90,7 @@ class KomgaApi(
                     last_chapter_read = progress.lastReadContinuousNumberSort
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 logcat(LogPriority.WARN, e) { "Could not get item: $url" }
                 throw e
             }
@@ -131,6 +133,15 @@ class KomgaApi(
         with(json) {
             return client.newCall(
                 GET("$v1UrlBase/series/$seriesId/books?unpaged=true", headers),
+            ).awaitSuccess().parseAs<SeriesBookListDtoPartial>().content
+                ?: listOf()
+        }
+    }
+
+    internal suspend fun getAllBooksOfReadList(v1UrlBase: String, readlistId: String): List<BookDtoPartial> {
+        with(json) {
+            return client.newCall(
+                GET("$v1UrlBase/readlists/$readlistId/books?unpaged=true", headers),
             ).awaitSuccess().parseAs<SeriesBookListDtoPartial>().content
                 ?: listOf()
         }

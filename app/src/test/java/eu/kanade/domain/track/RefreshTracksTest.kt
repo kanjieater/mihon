@@ -10,12 +10,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tachiyomi.domain.track.interactor.GetTracks
 import tachiyomi.domain.track.interactor.UpsertTrack
+import java.util.concurrent.atomic.AtomicInteger
 
 class RefreshTracksTest {
     private val getTracks = mockk<GetTracks>()
@@ -85,16 +89,45 @@ class RefreshTracksTest {
     }
 
     @Test
-    fun `prefetch skips fresh series and deduplicates ids`() = runBlocking {
+    fun `prefetch skips fresh series, deduplicates ids, and enforces max concurrency`() = runBlocking {
         withTimeout(5000) {
-            coEvery { getTracks.await(any()) } returns emptyList()
+            val active = AtomicInteger(0)
+            val maxObserved = AtomicInteger(0)
+            coEvery { getTracks.await(1L) } returns emptyList()
+            coEvery { getTracks.await(match { it != 1L }) } coAnswers {
+                val now = active.incrementAndGet()
+                maxObserved.accumulateAndGet(now, ::maxOf)
+                delay(50)
+                active.decrementAndGet()
+                emptyList()
+            }
+
             refreshTracks.awaitPageTrackersIfStale(1L)
+            refreshTracks.prefetchPageTrackers(listOf(1L, 2L, 2L, 3L, 4L, 5L), maxConcurrency = 2)
 
-            refreshTracks.prefetchPageTrackers(listOf(1L, 2L, 2L, 3L), maxConcurrency = 2)
-
+            assertTrue(maxObserved.get() <= 2)
             coVerify(exactly = 1) { getTracks.await(1L) }
             coVerify(exactly = 1) { getTracks.await(2L) }
             coVerify(exactly = 1) { getTracks.await(3L) }
+            coVerify(exactly = 1) { getTracks.await(4L) }
+            coVerify(exactly = 1) { getTracks.await(5L) }
+        }
+    }
+
+    @Test
+    fun `prefetch and awaitAll isolate getTracks errors and do not cache failed pulls`() = runBlocking {
+        withTimeout(5000) {
+            coEvery { getTracks.await(1L) } throws RuntimeException("db failure")
+            coEvery { getTracks.await(2L) } returns emptyList()
+
+            refreshTracks.prefetchPageTrackers(listOf(1L, 2L), maxConcurrency = 2)
+            refreshTracks.awaitAll(listOf(1L, 2L), maxConcurrency = 2)
+
+            coEvery { getTracks.await(1L) } returns emptyList()
+            val retryResult = refreshTracks.awaitPageTrackersIfStale(1L)
+            assertEquals(emptyList<Any>(), retryResult.failures)
+            coVerify(exactly = 3) { getTracks.await(1L) }
+            coVerify(exactly = 2) { getTracks.await(2L) }
         }
     }
 
