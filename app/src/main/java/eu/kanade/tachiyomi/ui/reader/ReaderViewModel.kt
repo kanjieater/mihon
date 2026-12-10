@@ -184,11 +184,11 @@ class ReaderViewModel(
     private var loader: ChapterLoader? = null
 
     /**
-     * Tracks the initial (chapterId, pageIndex) landed on when opening the reader so we don't
+     * Tracks the initial chapter opened in the reader so its first settled-page callback doesn't
      * push stale local progress back to a remote page tracker before the user turns a page.
      */
     @Volatile
-    private var initialChapterPage: Pair<Long?, Int>? = null
+    private var initialChapterIdToSkipPush: Long? = null
 
     /**
      * The time the chapter was started reading
@@ -343,7 +343,7 @@ class ReaderViewModel(
                 loader = ChapterLoader(context, downloadManager, downloadProvider, chapterCache, manga, source)
 
                 val initialChapter = chapterList.first { chapterId == it.chapter.id }
-                initialChapterPage = initialChapter.chapter.id to initialChapter.chapter.last_page_read
+                initialChapterIdToSkipPush = initialChapter.chapter.id
                 loadChapter(loader!!, initialChapter)
             } catch (e: Throwable) {
                 if (e is CancellationException) {
@@ -972,10 +972,10 @@ class ReaderViewModel(
         if (incognitoMode) return
         if (!trackPreferences.autoUpdateTrack.get()) return
 
-        val initial = initialChapterPage
-        if (initial != null) {
-            initialChapterPage = null
-            if (initial.first == readerChapter.chapter.id && initial.second == pageIndex) {
+        val initialId = initialChapterIdToSkipPush
+        if (initialId != null) {
+            initialChapterIdToSkipPush = null
+            if (initialId == readerChapter.chapter.id) {
                 return
             }
         }
